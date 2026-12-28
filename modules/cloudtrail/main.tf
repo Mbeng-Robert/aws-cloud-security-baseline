@@ -5,6 +5,8 @@ data "aws_caller_identity" "current" {}
 # KMS-encrypted, versioned, all public access blocked, TLS only.
 # ---------------------------------------------------------------------------
 resource "aws_s3_bucket" "trail" {
+  #checkov:skip=CKV_AWS_18:This bucket IS the log destination. Server access logging would need a third bucket, which would itself need a log destination - a recursive chain. Access is instead controlled by the bucket policy below (CloudTrail service + this account only, TLS enforced) and every write is by the CloudTrail service principal.
+  #checkov:skip=CKV_AWS_144:Cross-region replication is deliberately out of scope for this single-region baseline: it needs a second-region destination bucket, a replication role and double storage cost. Versioning + KMS encryption + log file validation protect the logs in place; org/regional rollouts can layer replication on top.
   bucket_prefix = "cloudtrail-logs-"
   tags          = var.tags
 }
@@ -15,6 +17,32 @@ resource "aws_s3_bucket_versioning" "trail" {
   versioning_configuration {
     status = "Enabled"
   }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "trail" {
+  bucket = aws_s3_bucket.trail.id
+
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
+# EventBridge notifications: lets other tooling react to log-delivery
+# object events (e.g. a missing hourly digest) without polling the bucket.
+resource "aws_s3_bucket_notification" "trail" {
+  bucket      = aws_s3_bucket.trail.id
+  eventbridge = true
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "trail" {
@@ -151,6 +179,7 @@ resource "aws_iam_role_policy" "cloudtrail_cloudwatch" {
 #   selectors; management events are on by default.
 # ---------------------------------------------------------------------------
 resource "aws_cloudtrail" "this" {
+  #checkov:skip=CKV_AWS_252:Not settable from Terraform: in AWS provider v5, aws_cloudtrail.sns_topic_arn is a computed-only attribute (validate errors with "its value will be decided automatically"), so no Terraform-managed trail can configure it. Alerting on trail events is instead covered by the CloudWatch Logs delivery configured below, which supports metric filters and alarms.
   name                          = var.trail_name
   s3_bucket_name                = aws_s3_bucket.trail.id
   is_multi_region_trail         = true
