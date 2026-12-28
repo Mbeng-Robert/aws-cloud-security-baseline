@@ -4,6 +4,8 @@ data "aws_caller_identity" "current" {}
 # Delivery bucket + notification topic for configuration snapshots/history
 # ---------------------------------------------------------------------------
 resource "aws_s3_bucket" "config" {
+  #checkov:skip=CKV_AWS_18:This bucket IS a log/config-delivery destination. Server access logging would need a third bucket, which would itself need a log destination - a recursive chain. Access is instead controlled by the bucket policy below (Config service + this account only, TLS enforced).
+  #checkov:skip=CKV_AWS_144:Cross-region replication is deliberately out of scope for this single-region baseline: it needs a second-region destination bucket, a replication role and double storage cost. Versioning + KMS encryption protect the snapshots in place; org/regional rollouts can layer replication on top.
   bucket_prefix = "aws-config-delivery-"
   tags          = var.tags
 }
@@ -16,12 +18,39 @@ resource "aws_s3_bucket_versioning" "config" {
   }
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "config" {
+  bucket = aws_s3_bucket.config.id
+
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
+# EventBridge notifications: lets other tooling react to delivery events
+# without polling the bucket.
+resource "aws_s3_bucket_notification" "config" {
+  bucket      = aws_s3_bucket.config.id
+  eventbridge = true
+}
+
 resource "aws_s3_bucket_server_side_encryption_configuration" "config" {
   bucket = aws_s3_bucket.config.id
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = var.kms_key_arn
     }
     bucket_key_enabled = true
   }
@@ -92,8 +121,9 @@ resource "aws_s3_bucket_policy" "config" {
 }
 
 resource "aws_sns_topic" "config" {
-  name = "aws-config-notifications"
-  tags = var.tags
+  name              = "aws-config-notifications"
+  kms_master_key_id = var.kms_key_arn
+  tags              = var.tags
 }
 
 resource "aws_sns_topic_policy" "config" {
