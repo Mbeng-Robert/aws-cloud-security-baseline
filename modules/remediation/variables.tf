@@ -16,6 +16,11 @@ variable "alert_email" {
   default     = null
 }
 
+variable "kms_key_arn" {
+  description = "ARN of the customer-managed KMS key used to encrypt the alert topic, the Lambda log group, Lambda environment variables and the dead-letter queue. Pass the output of the kms module."
+  type        = string
+}
+
 variable "tags" {
   description = "Tags applied to resources in this module."
   type        = map(string)
