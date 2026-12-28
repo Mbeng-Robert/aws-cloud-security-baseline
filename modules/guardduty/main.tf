@@ -2,6 +2,7 @@
 # logs, EKS audit logs and S3 data events and turns them into findings.
 # You do not write rules for it - AWS maintains the detection logic.
 resource "aws_guardduty_detector" "this" {
+  #checkov:skip=CKV2_AWS_3:This baseline is deliberately single-account (see the CloudTrail module: is_organization_trail = false). Organization-wide GuardDuty - a delegated admin account and organization configuration - is an org-rollout step documented in the README, and its resources would error in an account that is not in an organization.
   enable                       = true
   finding_publishing_frequency = var.finding_publishing_frequency
 
