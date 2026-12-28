@@ -18,6 +18,11 @@ variable "restricted_ssh_port" {
   default     = "22"
 }
 
+variable "kms_key_arn" {
+  description = "ARN of the customer-managed KMS key used to encrypt the delivery bucket and notification topic. Pass the output of the kms module."
+  type        = string
+}
+
 variable "tags" {
   description = "Tags applied to resources in this module."
   type        = map(string)
