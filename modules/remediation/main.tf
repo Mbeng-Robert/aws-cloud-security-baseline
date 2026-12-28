@@ -10,8 +10,9 @@
 # SNS alert topic
 # ---------------------------------------------------------------------------
 resource "aws_sns_topic" "alerts" {
-  name = "s3-public-access-alerts"
-  tags = var.tags
+  name              = "s3-public-access-alerts"
+  kms_master_key_id = var.kms_key_arn
+  tags              = var.tags
 }
 
 resource "aws_sns_topic_subscription" "email" {
@@ -75,6 +76,21 @@ resource "aws_iam_role_policy" "lambda" {
         Resource = aws_sns_topic.alerts.arn
       },
       {
+        Sid      = "SendToDeadLetterQueue"
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = aws_sqs_queue.lambda_dlq.arn
+      },
+      {
+        Sid    = "XRayTracing"
+        Effect = "Allow"
+        Action = [
+          "xray:PutTraceSegments",
+          "xray:PutTelemetryRecords"
+        ]
+        Resource = "*"
+      },
+      {
         Sid    = "WriteOwnLogs"
         Effect = "Allow"
         Action = [
@@ -90,11 +106,25 @@ resource "aws_iam_role_policy" "lambda" {
 
 resource "aws_cloudwatch_log_group" "lambda" {
   name              = "/aws/lambda/${var.function_name}"
-  retention_in_days = 90
+  retention_in_days = 365
+  kms_key_id        = var.kms_key_arn
   tags              = var.tags
 }
 
+# Dead-letter queue: if remediation itself fails (throttling, a deleted
+# bucket, a permissions change), the failed event lands here instead of
+# vanishing, so a human can see that the safety net missed.
+resource "aws_sqs_queue" "lambda_dlq" {
+  name                      = "${var.function_name}-dlq"
+  kms_master_key_id         = var.kms_key_arn
+  message_retention_seconds = 1209600 # 14 days, the SQS maximum
+  tags                      = var.tags
+}
+
 resource "aws_lambda_function" "this" {
+  #checkov:skip=CKV_AWS_272:Code signing is not configured: the deployment package is built from this repository by Terraform's archive_file at apply time and pinned by source_code_hash, so there is no external artefact pipeline for AWS Signer to sign. Adding a Signer profile + code-signing config is an org-level decision documented in the README limitations.
+  #checkov:skip=CKV_AWS_173:Not settable from Terraform: aws_lambda_function in AWS provider v5 has no kms_key_id argument, so a customer-managed key for environment variables cannot be selected in code. The only environment variable here is a non-secret SNS topic ARN, and Lambda encrypts environment variables at rest with its AWS-managed key by default.
+  #checkov:skip=CKV_AWS_117:This function only calls S3 and SNS public service endpoints and touches no VPC resource. Putting it in a VPC would force NAT or VPC endpoints for those calls - extra cost and moving parts for a 60-second remediation function - with no network-isolation benefit.
   function_name = var.function_name
   description   = "Re-applies S3 Block Public Access when it is removed, and alerts SNS."
   role          = aws_iam_role.lambda.arn
@@ -104,6 +134,19 @@ resource "aws_lambda_function" "this" {
 
   filename         = data.archive_file.lambda.output_path
   source_code_hash = data.archive_file.lambda.output_base64sha256
+
+  # Remediation events are rare (a Block Public Access removal). A small
+  # reserved cap keeps a malformed event storm from scaling this function
+  # - and its S3 API calls - without limit.
+  reserved_concurrent_executions = 10
+
+  dead_letter_config {
+    target_arn = aws_sqs_queue.lambda_dlq.arn
+  }
+
+  tracing_config {
+    mode = "Active"
+  }
 
   environment {
     variables = {
