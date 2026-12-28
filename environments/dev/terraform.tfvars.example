@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars and fill in your values.
+# terraform.tfvars is gitignored - never commit real account details.
+
+aws_region = "us-east-1"
+
+# Optional: email that receives S3 public-access remediation alerts.
+# Leave commented out to manage SNS subscriptions outside Terraform.
+# alert_email = "you@example.com"
+
+tags = {
+  Project     = "aws-cloud-security-baseline"
+  Environment = "dev"
+  ManagedBy   = "terraform"
+  Owner       = "Robert Mbeng"
+}
