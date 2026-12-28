@@ -45,7 +45,8 @@ module "securityhub" {
 module "config" {
   source = "../../modules/config"
 
-  tags = var.tags
+  kms_key_arn = module.kms.key_arn
+  tags        = var.tags
 }
 
 # 6. External-access findings for resource policies.
@@ -71,5 +72,6 @@ module "remediation" {
 
   function_name = "auto-remediate-s3-public-access-dev"
   alert_email   = var.alert_email
+  kms_key_arn   = module.kms.key_arn
   tags          = var.tags
 }
